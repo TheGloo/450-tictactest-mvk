@@ -106,16 +106,15 @@ jobs:
             echo "| ${previous:-erster Release} → $GITHUB_REF_NAME | $backend | $frontend |"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Every release goes to staging automatically, with the values of the GitHub
+  # Environment staging only. prod gets a release only by promotion (Auftrag 324-3).
   deploy:
-    name: Deploy
+    name: Deploy to staging
     needs: [release, changes]
-    # without the GitHub Variables of the infrastructure (deploy/github-vars.sh) there is
-    # no target yet: the release is published, the deployment is done by hand
-    if: >-
-      vars.INSTANCE_ID != '' &&
-      (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true')
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     uses: ./.github/workflows/deploy.yml
     with:
+      environment: staging
       tag: ${{ github.ref_name }}
       backend: ${{ needs.changes.outputs.backend == 'true' }}
       frontend: ${{ needs.changes.outputs.frontend == 'true' }}

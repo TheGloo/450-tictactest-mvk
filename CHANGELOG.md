@@ -8,6 +8,15 @@ Die Releases mit ihren Artefakten: <https://github.com/TheGloo/450-tictactest-mv
 ## [Unreleased]
 
 ### Hinzugefügt
+- Zwei Umgebungen in AWS: **staging** (bisherige Umgebung, bekommt jeden Release) und
+  **prod** (neu). OpenTofu als Modul `infra/modules/tictactest`, pro Umgebung
+  `infra/envs/<umgebung>` mit eigenem State. prod gegen Löschen geschützt, Frontend-Dateien
+  versioniert.
+- GitHub Environments `staging` und `prod`; `deploy.yml` mit Zielumgebung, Release deployt
+  nach staging; Workflow `environment-info.yml`; `infra/update-github-env.sh` ersetzt
+  `deploy/github-vars.sh`.
+- Frontend zeigt den Namen der Umgebung, wenn `config.js` ihn setzt (staging, lokal dev).
+- `docs/environments.md`: Umgebungskonzept, Szenarien, Hotfix- und Rollback-Regeln.
 - `RELEASE.md` mit Release- und Versionierungskonzept, dieser Changelog.
 - `main` ist geschützt: Änderungen nur per Pull Request mit grünen Checks.
 

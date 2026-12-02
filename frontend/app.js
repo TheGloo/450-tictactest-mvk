@@ -4,6 +4,15 @@ const config = window.TICTACTEST_CONFIG;
 
 document.getElementById("terminal").src = config.webConsoleUrl;
 
+// Which environment? The same artifact runs everywhere; only config.js of an environment
+// sets `environment` (staging), prod leaves it null and shows nothing.
+if (config.environment) {
+  const banner = document.getElementById("environment");
+  banner.textContent = config.environment.toUpperCase();
+  banner.hidden = false;
+  document.title = `[${config.environment.toUpperCase()}] ${document.title}`;
+}
+
 async function show(elementId, url, read) {
   const element = document.getElementById(elementId);
   try {

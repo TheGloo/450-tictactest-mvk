@@ -3,4 +3,5 @@
 // does not contain it.
 window.TICTACTEST_CONFIG = {
   webConsoleUrl: "http://localhost:8080/",
+  environment: "dev",
 };

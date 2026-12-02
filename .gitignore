@@ -23,6 +23,6 @@ yarn-error.log*
 bin/
 webconsole/app/
 webconsole/site/
-infra/.terraform/
-infra/*.tfstate*
-infra/tfplan
+infra/**/.terraform/
+infra/**/*.tfstate*
+infra/**/tfplan

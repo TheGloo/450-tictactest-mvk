@@ -151,7 +151,7 @@ GitHub Release mit:
 | `tictactest-frontend-X.Y.Z.zip` | Inhalt von `frontend/` ohne `config.js`, mit `version.json` = `X.Y.Z` |
 
 **Was gehört nicht zum Release?** systemd-Unit, nginx-Konfiguration, ttyd-Version und
-das Deploy-Skript gehören zur **Infrastruktur** ([`infra/cloud-init.yaml.tftpl`](../infra/cloud-init.yaml.tftpl)).
+das Deploy-Skript gehören zur **Infrastruktur** ([`infra/modules/tictactest/cloud-init.yaml.tftpl`](../infra/modules/tictactest/cloud-init.yaml.tftpl)).
 Sie legen fest, *wie* eine Version betrieben wird, nicht *welche*. Sie ändern sich
 selten und unabhängig vom Spiel, und eine Änderung daran soll über `tofu plan` sichtbar
 werden. Der Release enthält nur, was sich pro Version ändert.

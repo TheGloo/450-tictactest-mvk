@@ -1,12 +1,18 @@
 name: Deploy
 
-# Deploys the artifacts of a published release, nothing is built here.
-#  - called by release.yml with only the parts that changed since the previous release
+# Deploys the artifacts of a published release to one environment, nothing is built here.
+#  - called by release.yml for staging with only the parts that changed since the
+#    previous release
 #  - started by hand (Actions -> Deploy -> Run workflow) for a rollback or after
 #    `tofu destroy` / `tofu apply`: any published version, backend and frontend
+# Where to deploy comes only from the GitHub Environment (vars.*), the job is the same
+# for staging and prod.
 on:
   workflow_call:
     inputs:
+      environment:
+        type: string
+        required: true
       tag:
         type: string
         required: true
@@ -18,6 +24,11 @@ on:
         required: true
   workflow_dispatch:
     inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, prod]
+        default: staging
       tag:
         description: Release tag, e.g. v1.2.0
         type: string
@@ -36,18 +47,22 @@ permissions:
 
 jobs:
   deploy:
-    name: Deploy ${{ inputs.tag }}
+    name: Deploy ${{ inputs.tag }} to ${{ inputs.environment }}
     runs-on: ubuntu-latest
-    # one deployment at a time; a second one waits instead of cancelling the first
+    # the job sees vars.* of this environment only and appears under Deployments with a link
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.FRONTEND_URL }}
+    # one deployment per environment at a time; a second one waits instead of cancelling
     concurrency:
-      group: deploy
+      group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
       AWS_REGION: us-east-1
-      # outputs of `tofu apply`, set by deploy/github-vars.sh
+      # outputs of `tofu apply` in infra/envs/<environment>, set by infra/update-github-env.sh
       INSTANCE_ID: ${{ vars.INSTANCE_ID }}
       ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
       FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
@@ -57,6 +72,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check environment variables
+        run: |
+          if [[ -z "$INSTANCE_ID" || -z "$FRONTEND_BUCKET" ]]; then
+            echo "::error::GitHub Environment '${{ inputs.environment }}' has no target. Run infra/update-github-env.sh ${{ inputs.environment }} after tofu apply."
+            exit 1
+          fi
+          echo "Ziel ${{ inputs.environment }}: $INSTANCE_ID, $FRONTEND_URL"
 
       # Learner Lab credentials expire after the session: fail early and clearly
       - name: Check AWS credentials
@@ -85,7 +108,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "| Teil | $TAG |"
+            echo "| Teil | $TAG → ${{ inputs.environment }} |"
             echo "|---|---|"
             echo "| Backend | ${{ inputs.backend && 'deployt' || 'unverändert' }} |"
             echo "| Frontend | ${{ inputs.frontend && 'deployt' || 'unverändert' }} |"

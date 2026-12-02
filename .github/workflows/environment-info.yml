@@ -1,0 +1,42 @@
+name: Environment info
+
+# Shows that a job with `environment: staging` gets other values than one with
+# `environment: prod` (Auftrag 324-2, Teil 4). Prints Variables only, never Secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment
+        type: choice
+        options: [staging, prod]
+        default: staging
+
+permissions:
+  contents: read
+
+jobs:
+  show:
+    name: Values of ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Variables of the environment
+        env:
+          INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+          ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+          FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+          WEB_CONSOLE_URL: ${{ vars.WEB_CONSOLE_URL }}
+          FRONTEND_URL: ${{ vars.FRONTEND_URL }}
+        run: |
+          {
+            echo "### Environment \`${{ inputs.environment }}\`"
+            echo
+            echo "| Variable | Wert |"
+            echo "|---|---|"
+            for name in INSTANCE_ID ARTIFACT_BUCKET FRONTEND_BUCKET WEB_CONSOLE_URL FRONTEND_URL; do
+              echo "| \`$name\` | ${!name:-(nicht gesetzt)} |"
+            done
+            echo
+            # only whether a secret exists, never its value
+            echo "AWS-Credentials vorhanden: ${{ secrets.AWS_SESSION_TOKEN != '' && 'ja' || 'nein' }} (Repository-Secret, für beide Umgebungen gleich)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
