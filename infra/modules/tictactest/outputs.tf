@@ -1,6 +1,6 @@
 # None of these values is confidential: URLs, bucket names and the instance ID are
-# useless without AWS credentials. deploy/github-vars.sh copies them into GitHub
-# Variables (not Secrets) for the pipeline.
+# useless without AWS credentials. infra/update-github-env.sh copies them into the GitHub
+# Environment Variables (not Secrets) for the pipeline.
 
 output "frontend_url" {
   description = "TicTacTest in the browser"
@@ -33,7 +33,7 @@ output "frontend_bucket" {
 }
 
 output "deploy_env" {
-  description = "for a manual deployment: eval \"$(tofu -chdir=infra output -raw deploy_env)\""
+  description = "for a manual deployment: eval \"$(tofu -chdir=infra/envs/<environment> output -raw deploy_env)\""
   value       = <<-EOT
     export INSTANCE_ID=${aws_instance.web.id}
     export ARTIFACT_BUCKET=${local.artifact_bucket}
@@ -42,4 +42,9 @@ output "deploy_env" {
     export FRONTEND_URL=http://${aws_s3_bucket_website_configuration.frontend.website_endpoint}/
     export AWS_REGION=${var.region}
   EOT
+}
+
+output "environment" {
+  description = "staging or prod"
+  value       = var.environment
 }

@@ -2,10 +2,16 @@
 # release artifacts and for the frontend. Which version runs is decided by the
 # deployment (deploy/), not here: a new release needs neither `tofu apply` nor a new
 # instance.
+#
+# One module, used once per environment (infra/envs/staging, infra/envs/prod). Everything
+# that has to be the same in staging and prod (OS, Java, ttyd, nginx, security rules) is
+# written here only once; the environments differ only in the variables.
 
 locals {
   ttyd_version = "1.7.7"
   ttyd_sha256  = "8a217c968aba172e0dbf3f34447218dc015bc4d5e59bf51db2f2cd12b7be4f55"
+
+  name = "tictactest-${var.environment}"
 }
 
 data "aws_ami" "al2023" {
@@ -40,7 +46,7 @@ resource "random_id" "bucket_suffix" {
 }
 
 resource "terraform_data" "artifact_bucket" {
-  input = "tictactest-artifacts-${random_id.bucket_suffix.hex}"
+  input = "${local.name}-artifacts-${random_id.bucket_suffix.hex}"
 
   provisioner "local-exec" {
     command = "aws s3api create-bucket --bucket ${self.input} --region ${var.region}"
@@ -49,25 +55,50 @@ resource "terraform_data" "artifact_bucket" {
   provisioner "local-exec" {
     when    = destroy
     command = "aws s3 rb s3://${self.input} --force"
+  }
+
+  lifecycle {
+    prevent_destroy = var.protect
   }
 }
 
 resource "terraform_data" "frontend_bucket" {
-  input = "tictactest-frontend-${random_id.bucket_suffix.hex}"
+  input = "${local.name}-frontend-${random_id.bucket_suffix.hex}"
 
   provisioner "local-exec" {
     command = "aws s3api create-bucket --bucket ${self.input} --region ${var.region}"
   }
 
+  # with versioning (prod) `rb --force` leaves the old versions behind and fails; prod is
+  # protected anyway, see var.protect
   provisioner "local-exec" {
     when    = destroy
     command = "aws s3 rb s3://${self.input} --force"
+  }
+
+  lifecycle {
+    prevent_destroy = var.protect
   }
 }
 
 locals {
   artifact_bucket = terraform_data.artifact_bucket.output
   frontend_bucket = terraform_data.frontend_bucket.output
+}
+
+# default_tags of the provider do not reach the CLI-made buckets: tag them here. Runs
+# again when the bucket or the environment changes.
+resource "terraform_data" "bucket_tags" {
+  for_each = {
+    artifacts = local.artifact_bucket
+    frontend  = local.frontend_bucket
+  }
+  triggers_replace = [each.value, var.environment]
+
+  # no quotes and no braces in the command: local-exec runs cmd on Windows, sh elsewhere
+  provisioner "local-exec" {
+    command = "aws resourcegroupstaggingapi tag-resources --region ${var.region} --resource-arn-list arn:aws:s3:::${each.value} --tags Project=tictactest,Environment=${var.environment}"
+  }
 }
 
 # --- artifacts: private bucket, the pipeline uploads the release jar, the instance reads it
@@ -83,9 +114,19 @@ resource "aws_s3_bucket_public_access_block" "artifacts" {
 # --- web console
 
 resource "aws_security_group" "web" {
-  name        = "tictactest-web"
-  description = "TicTacTest web console"
+  # name_prefix + create_before_destroy: a changed name or description builds the new
+  # group first, moves the instance over (in place) and only then deletes the old one
+  name_prefix = "${local.name}-web-"
+  description = "TicTacTest web console (${var.environment})"
   vpc_id      = data.aws_vpc.default.id
+
+  tags = {
+    Name = "${local.name}-web"
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_vpc_security_group_ingress_rule" "http" {
@@ -112,6 +153,9 @@ resource "aws_instance" "web" {
   iam_instance_profile   = data.aws_iam_instance_profile.lab.name
   vpc_security_group_ids = [aws_security_group.web.id]
 
+  # termination protection: AWS itself refuses to terminate the instance (console, CLI)
+  disable_api_termination = var.protect
+
   # Java, ttyd, nginx, systemd unit and the deploy command, see the template.
   # A change builds a new instance; it installs the last deployed version from S3.
   user_data = templatefile("${path.module}/cloud-init.yaml.tftpl", {
@@ -133,12 +177,13 @@ resource "aws_instance" "web" {
   }
 
   tags = {
-    Name = "tictactest-web"
+    Name = "${local.name}-web"
   }
 
   lifecycle {
     # a newer Amazon Linux image alone should not replace the running server
-    ignore_changes = [ami]
+    ignore_changes  = [ami]
+    prevent_destroy = var.protect
   }
 }
 
@@ -148,7 +193,11 @@ resource "aws_eip" "web" {
   domain   = "vpc"
 
   tags = {
-    Name = "tictactest-web"
+    Name = "${local.name}-web"
+  }
+
+  lifecycle {
+    prevent_destroy = var.protect
   }
 }
 
@@ -186,6 +235,17 @@ resource "aws_s3_bucket_website_configuration" "frontend" {
   }
 }
 
+# Every overwritten or deleted file stays as an old version and can be restored
+# (docs/environments.md). Only where it is switched on, see var.frontend_versioning.
+resource "aws_s3_bucket_versioning" "frontend" {
+  count  = var.frontend_versioning ? 1 : 0
+  bucket = local.frontend_bucket
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
 # Only the infrastructure knows the address of the instance, so OpenTofu writes the
 # configuration of the frontend. The frontend deployment excludes this file.
 resource "aws_s3_object" "frontend_config" {
@@ -194,9 +254,10 @@ resource "aws_s3_object" "frontend_config" {
   content_type  = "application/javascript"
   cache_control = "no-store"
   content       = <<-EOT
-    // written by OpenTofu (infra/main.tf), do not deploy over it
+    // written by OpenTofu (infra/modules/tictactest), do not deploy over it
     window.TICTACTEST_CONFIG = {
       webConsoleUrl: "http://${aws_eip.web.public_dns}/",
+      environment: ${var.show_environment ? jsonencode(var.environment) : "null"},
     };
   EOT
 }

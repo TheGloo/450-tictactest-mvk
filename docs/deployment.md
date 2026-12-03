@@ -1,6 +1,8 @@
 # Deployment – TicTacTest in der Cloud (Aufträge 2 und 3)
 
-**Spielen:** <http://tictactest-frontend-c42148c2098d.s3-website-us-east-1.amazonaws.com/>
+**Spielen (prod):** <http://tictactest-prod-frontend-af4d87553477.s3-website-us-east-1.amazonaws.com/> · **staging:** <http://tictactest-staging-frontend-cb946beded2f.s3-website-us-east-1.amazonaws.com/>
+
+Umgebungen staging und prod, Umbau der Infrastruktur und GitHub Environments: [environments.md](environments.md) (Aufträge 324-1 und 324-2). Seither liegt die Infrastruktur unter [`infra/modules/tictactest`](../infra/modules/tictactest/) (früher `infra/`), aufgerufen aus `infra/envs/staging` und `infra/envs/prod`; `deploy/github-vars.sh` heisst jetzt [`infra/update-github-env.sh <umgebung>`](../infra/update-github-env.sh). Die Abschnitte unten beschreiben den Stand der Aufträge 2 und 3.
 
 Web-Konsole und Frontend: siehe [webkonsole.md](webkonsole.md) (Auftrag 1).
 
@@ -59,7 +61,7 @@ nie an. Beides ist falsch. `user_data` richtet hier nur die Laufzeitumgebung ein
 | `aws_s3_object.frontend_config` | `config.js` mit der URL der Web-Konsole |
 | `data.aws_iam_instance_profile.lab` | vorhandenes Profil, eigene IAM-Rollen sind im Learner Lab verboten |
 
-**Einrichtung beim ersten Start** ([`cloud-init.yaml.tftpl`](../infra/cloud-init.yaml.tftpl)):
+**Einrichtung beim ersten Start** ([`cloud-init.yaml.tftpl`](../infra/modules/tictactest/cloud-init.yaml.tftpl)):
 
 - `java-25-amazon-corretto-headless-25.0.5.0.10` und `nginx-1.30.6` mit **fester Version**.
   Das Repository von Amazon Linux 2023 ist an das AMI gebunden (`ignore_changes = [ami]`).
@@ -207,7 +209,7 @@ GitHub sind die einzige Quelle der Artefakte, die Infrastruktur entsteht vollst�
 |---|---|---|---|
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | **Secret** | Learner Lab → *AWS Details* → *AWS CLI* | eine Session (~4 h), danach wertlos |
 | `GITHUB_TOKEN` | automatisch | GitHub, pro Lauf | ein Workflow-Lauf; `contents: read` im Deploy |
-| `INSTANCE_ID`, `ARTIFACT_BUCKET`, `FRONTEND_BUCKET`, `WEB_CONSOLE_URL`, `FRONTEND_URL` | **Variable** | `tofu output` → `deploy/github-vars.sh` | bis zum nächsten `destroy` |
+| `INSTANCE_ID`, `ARTIFACT_BUCKET`, `FRONTEND_BUCKET`, `WEB_CONSOLE_URL`, `FRONTEND_URL` | **Variable** (seit 324-2: Environment Variable pro Umgebung, siehe unten) | `tofu output` → `infra/update-github-env.sh` | bis zum nächsten `destroy` |
 
 Es gibt **kein** SSH-Secret und keinen Schlüssel auf der Instanz (SSM + Instance Profile).
 
@@ -253,6 +255,37 @@ mehr**, nichts läuft ab und nichts kann lecken. Rechte nach Least Privilege: nu
 auf den Frontend-Bucket. Im Learner Lab ist das nicht möglich, weil man keinen
 Identity Provider und keine Rolle anlegen darf.
 
+### Ergänzung Auftrag 324-2: GitHub Environments staging und prod
+
+Seit es zwei Umgebungen gibt, liegen die Ziele nicht mehr in Repository-Variablen, sondern
+in den **GitHub Environments** `staging` und `prod`. Ein Job bekommt sie nur, wenn er
+`environment:` angibt. Der Deploy-Job ist für beide gleich, nur der Wert von
+`environment:` unterscheidet sich.
+
+| Wert | wo | warum |
+|---|---|---|
+| `INSTANCE_ID`, `ARTIFACT_BUCKET`, `FRONTEND_BUCKET`, `WEB_CONSOLE_URL`, `FRONTEND_URL` | **Environment Variables**, in `staging` und `prod` mit **denselben Namen** | pro Umgebung verschieden, nicht geheim (ohne AWS-Credentials nutzlos). Im Log lesbar, das hilft beim Debuggen |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | **Repository-Secrets** | Beide Umgebungen liegen im selben Learner-Lab-Konto, die Credentials sind gleich. Pro Environment kopiert, müssten sie bei jeder Session zweimal erneuert werden |
+| Environment Secrets | **keine** | Es gibt keinen SSH-Schlüssel und kein Passwort pro Umgebung: Das Deployment läuft über SSM mit den AWS-Credentials, die Instanz holt das Jar mit dem Instance Profile. Mit SSH gehörte hierhin ein **eigener Schlüssel pro Umgebung** (`SSH_PRIVATE_KEY`), damit ein Job mit `environment: staging` nie auf prod kommt |
+| Repository-Variablen für Ziele | **keine mehr** (gelöscht) | Ein Job ohne `environment:` würde sonst still die alten Werte nehmen. So bricht er mit einer klaren Meldung ab (Schritt *Check environment variables* in `deploy.yml`) |
+
+**Gehört gar nicht in GitHub:** der OpenTofu-State (S3, enthält alle Ressourcen-IDs),
+`~/.aws/credentials` des Entwicklers, die lokale Sicherung des States vor dem Umbau
+(`*.tfstate*` ist in `.gitignore`), Learner-Lab-Zugangsdaten (Login der Schule).
+
+**Werte setzen:** nach jedem `tofu apply` `infra/update-github-env.sh <staging|prod>`. Das
+Skript prüft, dass der State zur genannten Umgebung gehört, legt das Environment an
+(`gh api --method PUT …/environments/<env>`) und setzt die fünf Variablen aus
+`tofu output -raw`. Kontrolle: `gh variable list --env staging`.
+
+**Nach `tofu destroy` + `tofu apply` anzupassen:** alle fünf Variablen der neu
+aufgebauten Umgebung. Instanz-ID, Elastic IP (also `WEB_CONSOLE_URL`) und der
+Zufallssuffix der Buckets (`ARTIFACT_BUCKET`, `FRONTEND_BUCKET`, `FRONTEND_URL`) sind neu.
+Die Secrets bleiben, solange die Session gilt. **Keinen vergessen:** Das Skript setzt immer
+alle Werte aus den Outputs, nie einzelne von Hand. Der Deploy-Job prüft vor dem Deployment,
+dass die Variablen gesetzt sind, und `deploy/*.sh` prüfen danach von aussen, dass genau die
+deployte Version unter der URL läuft. Ein vergessener, veralteter Wert macht den Lauf rot.
+
 ### Änderungen erkennen (Teil 2)
 
 Job `changes` in [`release.yml`](../.github/workflows/release.yml):
@@ -287,7 +320,7 @@ statt pro Teil zu entscheiden.
 
 ### Backend deployen (Teil 3)
 
-`deploy/backend.sh` → SSM → [`tictactest-deploy`](../infra/cloud-init.yaml.tftpl) auf der Instanz:
+`deploy/backend.sh` → SSM → [`tictactest-deploy`](../infra/modules/tictactest/cloud-init.yaml.tftpl) auf der Instanz:
 
 1. Jar aus dem privaten Bucket holen (Instance Profile)
 2. **Smoke-Test:** `java -jar` mit leerem stdin als `tictactest`. Die Ausgabe muss die Frage

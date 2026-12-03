@@ -13,8 +13,8 @@ DevContainer-Image, lokal wie in GitHub Actions.
 java -jar build/libs/tictactoe.jar   # spielen (Mensch gegen GreedyPlayer)
 ```
 
-**Im Browser spielen: <http://tictactest-frontend-c42148c2098d.s3-website-us-east-1.amazonaws.com/>**
-(Web-Konsole auf EC2, Frontend auf S3, bei jedem Release automatisch deployt, siehe
+**Im Browser spielen (prod): <http://tictactest-prod-frontend-af4d87553477.s3-website-us-east-1.amazonaws.com/>** · staging: <http://tictactest-staging-frontend-cb946beded2f.s3-website-us-east-1.amazonaws.com/> (siehe [docs/environments.md](docs/environments.md))
+(Web-Konsole auf EC2, Frontend auf S3, jeder Release automatisch nach staging, siehe
 [docs/webkonsole.md](docs/webkonsole.md) und [docs/deployment.md](docs/deployment.md))
 
 | Report | Pfad |
