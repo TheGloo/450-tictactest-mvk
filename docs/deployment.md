@@ -650,10 +650,19 @@ Beispiel: prod läuft `v1.6.0`, staging hat `v1.7.0` in Abnahme, `main` hat weit
 
 ### Bestehende Releases
 
-Releases von vor diesem Auftrag haben keine Commit-Status. `v1.6.0` lief geprüft auf
-staging und prod (Versionsprüfung, Auftrag 324-2). Damit er als Ziel eines Rollbacks gilt,
-wurden ihm einmalig die Status `tictactest/staging` und `tictactest/abnahme` mit dem Vermerk
-„nachgetragen“ gegeben. `v1.4.0` (unvollständiger Release) bekam `tictactest/abnahme = failure`.
+Releases von vor diesem Auftrag haben keine Commit-Status, das Gate lässt sie also nicht
+nach prod. `v1.6.0` lief geprüft auf staging und prod (Versionsprüfung, Auftrag 324-2). Damit
+er als Ziel eines Rollbacks gilt, trägt die verantwortliche Person (nicht die Pipeline) die
+beiden Status einmalig mit dem Vermerk „nachgetragen“ nach. `v1.4.0` (unvollständiger
+Release) wird als abgelehnt markiert:
+
+```bash
+sha16=$(gh api repos/{owner}/{repo}/commits/v1.6.0 -q .sha)
+sha14=$(gh api repos/{owner}/{repo}/commits/v1.4.0 -q .sha)
+gh api repos/{owner}/{repo}/statuses/$sha16 -f context=tictactest/staging -f state=success -f description="nachgetragen: v1.6.0 vor 324-3 auf staging deployt und geprueft"
+gh api repos/{owner}/{repo}/statuses/$sha16 -f context=tictactest/abnahme -f state=success -f description="nachgetragen: v1.6.0 lief vor 324-3 auf staging und prod"
+gh api repos/{owner}/{repo}/statuses/$sha14 -f context=tictactest/abnahme -f state=failure -f description="nachgetragen: v1.4.0 unvollstaendiger Release (kein Jar)"
+```
 
 ### Nachweis (Teil 5)
 
