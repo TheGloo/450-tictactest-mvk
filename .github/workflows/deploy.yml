@@ -163,7 +163,8 @@ jobs:
         run: |
           version=${TAG#v}
           running_backend=$(curl -fsS --max-time 10 "${WEB_CONSOLE_URL}version" || true)
-          running_frontend=$(curl -fsS --max-time 10 "${FRONTEND_URL}version.json"             | sed -n 's/.*"version" *: *"\([^"]*\)".*//p' || true)
+          running_frontend=$(curl -fsS --max-time 10 "${FRONTEND_URL}version.json" \
+            | sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' || true)
 
           # backend = everything that ends up in the jar
           is_backend() { grep -qE '^(src/main/|gradle/|build\.gradle$|settings\.gradle$|gradle\.properties$)'; }
