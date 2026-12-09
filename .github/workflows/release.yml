@@ -74,7 +74,11 @@ jobs:
             while [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2>/dev/null)" = true ]; do
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$(gh release view "$GITHUB_REF_NAME" --json databaseId -q .databaseId)"
             done
-            gh release create "$GITHUB_REF_NAME"               build/libs/*.jar               "build/tictactest-frontend-$VERSION.zip"               --title "$GITHUB_REF_NAME"               --generate-notes "${options[@]}" && break
+            gh release create "$GITHUB_REF_NAME" \
+              build/libs/*.jar \
+              "build/tictactest-frontend-$VERSION.zip" \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes "${options[@]}" && break
             [ "$attempt" = 3 ] && exit 1
             sleep 20
           done
