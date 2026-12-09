@@ -12,8 +12,10 @@ Stand **25.10.2026**. Beschrieben ist der IST-Zustand der Dateien unter
 |---|---|---|---|---|
 | 1 | **CI** | [`ci.yml`](../.github/workflows/ci.yml) | Push auf jeden Branch, PR auf `main`, manuell | Build + Tests + Coverage + Mutation Testing; Artefakte `coverage-report`, `test-report`, `tictactoe-jar`, `mutation-report`; auf `main` zusätzlich die Coverage Time-Series auf GitHub Pages |
 | 2 | **Coverage Gate** | [`coverage-gate.yml`](../.github/workflows/coverage-gate.yml) | PR auf `main` geöffnet/aktualisiert, manuell | PASS/FAIL: Coverage des Branches ≥ Coverage von `main` |
-| 3 | **Release** | [`release.yml`](../.github/workflows/release.yml) | Push eines Tags `v*` | GitHub Release mit JAR und Frontend-Archiv, danach Deployment der seit dem vorherigen Release geänderten Teile |
-| 3b | **Deploy** | [`deploy.yml`](../.github/workflows/deploy.yml) | von `release.yml` aufgerufen, manuell mit beliebigem Tag | Backend über S3 + SSM auf EC2, Frontend nach S3, jeweils mit Versionsprüfung |
+| 3 | **Release** | [`release.yml`](../.github/workflows/release.yml) | Push eines Tags `v*` (auch Hotfix-Tags) | GitHub Release mit JAR und Frontend-Archiv, danach Deployment nach **staging** |
+| 3b | **Deploy** | [`deploy.yml`](../.github/workflows/deploy.yml) | von `release.yml` / `promote.yml` aufgerufen, manuell mit Umgebung und Tag | Gates, nur die gegenüber der Zielumgebung geänderten Teile deployen, Smoke-Tests, Umgebungsprüfungen, Report, Commit-Status |
+| 3c | **Acceptance on staging** | [`acceptance.yml`](../.github/workflows/acceptance.yml) | manuell nach der Abnahme | Ergebnis der Abnahme als Commit-Status und in den Release Notes |
+| 3d | **Promote to prod** | [`promote.yml`](../.github/workflows/promote.yml) | manuell mit abgenommenem Tag | `deploy.yml` nach prod, mit Freigabe |
 | 4 | **DevContainer** | [`devcontainer.yml`](../.github/workflows/devcontainer.yml) | Änderung am Image (PR, `main`), Tag `devcontainer-v*` | getestetes Image; bei einem Tag: veröffentlichte Version in GHCR + Pull Request, der sie einsetzt |
 | – | *DevContainer image reference* | [`devcontainer-ref.yml`](../.github/workflows/devcontainer-ref.yml) | nur `workflow_call` | liefert den übrigen Workflows das Image aus `devcontainer.json` |
 

@@ -375,3 +375,40 @@ Testdokumentation liegen in einer Hand. Die Qualitätssicherung erfolgt zusätzl
 technisch über die CI-Pipeline, die jeden Push und Pull Request automatisch baut,
 testet, die Branch-Coverage und den Mutation Score prüft und den Build bei einer
 Verletzung rot färbt.
+
+---
+
+## 12. Quality Gates und Promotion (Stand 09.12.2026)
+
+> Ergänzung für die Aufträge 324-3 und 450-1. Kapitel 1–11 beschreiben die Entwicklertests
+> (Stand 25.10.2026). Dieses Kapitel legt fest, **was** ein Release bestehen muss, bevor er
+> die nächste Umgebung erreicht, und **wer** freigibt. Den Ablauf dazu beschreiben
+> [environments.md](environments.md) (Kapitel 4) und [deployment.md](deployment.md) (Teil D).
+
+### 12.1 Gates
+
+Die Nummern ①–⑥ sind die Entscheidungspunkte des Promotion-Ablaufs in
+[environments.md](environments.md#41-promotion).
+
+| Gate | Übergang | Kriterium | Wer entscheidet | Umsetzung in der Pipeline |
+|---|---|---|---|---|
+| **①** | Branch → `main` | Build grün: alle Tests, Branch-Coverage ≥ 90 %, Mutation Score ≥ 90 %; Coverage Gate PASS (Coverage sinkt nicht); Konversationen im PR aufgelöst | Pipeline | **technisch:** Ruleset `main` verlangt PR und die Checks *Build, Test, Coverage & Mutation* (`ci.yml`) und *Compare (PASS / FAIL)* (`coverage-gate.yml`), kein Bypass |
+| **①h** | Fix → `hotfix/*` | wie ①, zusätzlich ein **Regressionstest**, der den Fehler zeigt und vor dem Fix fehlschlägt | Pipeline + Entwickler/in | **technisch:** Ruleset `hotfix` (PR, Check *Build, Test, Coverage & Mutation*). **organisatorisch:** dass der Test vor dem Fix rot war, zeigt der PR (erster Commit = Test, CI rot; zweiter = Fix, CI grün) |
+| **②** | `main` → Release | Tag `vX.Y.Z` bewusst gesetzt; Release-Build mit allen Tests und Coverage Verification grün; Release mit Jar **und** Frontend-Archiv | Entwickler/in (Tag), Pipeline (Build) | **technisch:** `release.yml` baut mit `./gradlew build`, ohne grünen Build kein Release. Ruleset `release tags`: Tag nicht verschieb- oder löschbar. Job `gate` in `deploy.yml` prüft, dass der Release veröffentlicht ist und beide Artefakte hat. **organisatorisch:** Entscheid, *dass* ein Release entsteht |
+| **③** | Release → staging, Prüfung nach dem Deployment | Deployment erfolgreich; **Smoke-Tests** (Frontend und Web-Konsole erreichbar, Backend und Frontend melden und zeigen die erwartete Version) und **Umgebungsprüfungen** (Anforderungen der Umgebungsmatrix) grün | Pipeline | **technisch:** `deploy.yml`, Schritte *Smoke tests* und *Environment checks* ([`deploy/checks/`](../deploy/checks/)), Workflow rot bei Fehler, Report als Artefakt `checks-staging-<tag>-run<n>`. Ergebnis als Commit-Status `tictactest/staging` auf dem Release-Commit |
+| **④** | Abnahme auf staging | Abnahmetests nach Testprotokoll (Auftrag 450-2) bestanden; Protokoll verlinkt. Ein **abgelehnter** Release bleibt abgelehnt, der Fix kommt als neuer Release | Tester/in (Abnahme) | **organisatorisch:** Durchführung der Abnahme. **technisch:** Ergebnis mit `acceptance.yml` als Commit-Status `tictactest/abnahme` (Link zum Protokoll) und in den Release Notes. `acceptance.yml` verweigert „angenommen“ ohne ③ und für einen bereits abgelehnten Release |
+| **⑤** | staging → prod | ③ und ④ erfüllt; Freigabe durch eine berechtigte Person nach Sicht auf Testprotokoll und Gate-Übersicht | Reviewer/in von prod (Repository-Owner) | **technisch:** Job `gate` in `deploy.yml` (auch bei `promote.yml` und manuellem Deploy nach prod) bricht ohne `tictactest/staging = success` und `tictactest/abnahme = success` ab, **bevor** jemand freigeben kann. Environment `prod`: *Required reviewers*, *Deployment branches and tags* nur `main` und `v*` ([`infra/github-protection.sh`](../infra/github-protection.sh)). **organisatorisch:** Vier-Augen-Prinzip; in der Einzelarbeit ist Self-Review erlaubt, sonst könnte niemand freigeben |
+| **⑥** | nach dem Deployment auf prod | Smoke-Tests und Umgebungsprüfungen gegen prod grün | Pipeline; bei Rot: Betrieb entscheidet Rollback oder Hotfix | **technisch:** gleiche Schritte wie ③ gegen prod, Workflow rot, Report als Artefakt, Commit-Status `tictactest/prod`. **organisatorisch:** Rollback auslösen (Deploy nach prod mit dem vorherigen abgenommenen Tag) |
+
+Gilt für jedes Deployment nach prod, auch für **Rollback** und manuelles Deployment: Nur ein
+Release, der ③ und ④ bestanden hat, erreicht prod. Ein Rollback ist damit immer ein Schritt
+zurück auf einen früher abgenommenen Release.
+
+### 12.2 Rollen
+
+| Rolle | Aufgabe | im Projekt |
+|---|---|---|
+| Entwickler/in | PR, Regressionstest bei Fehlern, Tag setzen | Projektverantwortliche Person |
+| Tester/in (Abnahme) | Abnahme auf staging, Testprotokoll, Ergebnis mit `acceptance.yml` festhalten | dieselbe Person (konzeptionell: eine andere Person) |
+| Reviewer/in prod | Freigabe im Environment `prod` | Repository-Owner (Required reviewer) |
+| Pipeline | Gates ①–③ und ⑥, Prüfung von ③/④ vor ⑤ | GitHub Actions |

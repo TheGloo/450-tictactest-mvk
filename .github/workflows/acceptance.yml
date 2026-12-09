@@ -1,0 +1,65 @@
+name: Acceptance on staging
+
+# Records the result of the acceptance test on staging (gate ④ of the test concept):
+#  - commit status tictactest/abnahme on the release commit, linked to the test protocol;
+#    the gate for prod (deploy.yml) reads it
+#  - a line in the release notes, so the reviewer of prod finds the protocol there too
+# A rejected release stays rejected: it can never be accepted later, a fix comes as a new
+# release. So a rejected release cannot reach prod, not even by a manual deployment.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tested on staging, e.g. v1.7.0
+        type: string
+        required: true
+      result:
+        description: Result of the acceptance
+        type: choice
+        options: [angenommen, abgelehnt]
+      protocol:
+        description: Link to the test protocol (Auftrag 450-2)
+        type: string
+        required: true
+
+permissions:
+  contents: write # release notes
+  statuses: write
+
+jobs:
+  record:
+    name: ${{ inputs.tag }} ${{ inputs.result }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      RESULT: ${{ inputs.result }}
+      PROTOCOL: ${{ inputs.protocol }}
+    steps:
+      - name: Check
+        run: |
+          [[ $PROTOCOL == https://* ]] || { echo "::error::protocol must be a https:// link"; exit 1; }
+          sha=$(gh api "repos/$GH_REPO/commits/$TAG" -q .sha) || { echo "::error::no tag $TAG"; exit 1; }
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          state() { gh api "repos/$GH_REPO/commits/$sha/status" -q ".statuses[] | select(.context == \"$1\") | .state"; }
+          if [[ $(state tictactest/abnahme) == failure ]]; then
+            echo "::error::$TAG was rejected before. A rejected release stays rejected, the fix comes as a new release."
+            exit 1
+          fi
+          if [[ $RESULT == angenommen && $(state tictactest/staging) != success ]]; then
+            echo "::error::$TAG has not passed smoke tests and environment checks on staging, it cannot be accepted."
+            exit 1
+          fi
+
+      - name: Record
+        run: |
+          state=$([[ $RESULT == angenommen ]] && echo success || echo failure)
+          gh api "repos/$GH_REPO/statuses/$SHA" --silent \
+            -f context=tictactest/abnahme -f state="$state" -f target_url="$PROTOCOL" \
+            -f description="$TAG $RESULT by $GITHUB_ACTOR on staging"
+          notes=$(gh release view "$TAG" --json body -q .body)
+          printf '%s\n\n**Abnahme auf staging: %s** (%s, %s) · [Testprotokoll](%s)\n' \
+            "$notes" "$RESULT" "$GITHUB_ACTOR" "$(date -u +%Y-%m-%d)" "$PROTOCOL" > notes.md
+          gh release edit "$TAG" --notes-file notes.md
+          echo "$TAG $RESULT, Protokoll: $PROTOCOL" >> "$GITHUB_STEP_SUMMARY"

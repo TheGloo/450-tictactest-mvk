@@ -1,8 +1,10 @@
-# Deployment – TicTacTest in der Cloud (Aufträge 2 und 3)
+# Deployment – TicTacTest in der Cloud (Aufträge 2, 3 und 324-3)
 
 **Spielen (prod):** <http://tictactest-prod-frontend-af4d87553477.s3-website-us-east-1.amazonaws.com/> · **staging:** <http://tictactest-staging-frontend-cb946beded2f.s3-website-us-east-1.amazonaws.com/>
 
 Umgebungen staging und prod, Umbau der Infrastruktur und GitHub Environments: [environments.md](environments.md) (Aufträge 324-1 und 324-2). Seither liegt die Infrastruktur unter [`infra/modules/tictactest`](../infra/modules/tictactest/) (früher `infra/`), aufgerufen aus `infra/envs/staging` und `infra/envs/prod`; `deploy/github-vars.sh` heisst jetzt [`infra/update-github-env.sh <umgebung>`](../infra/update-github-env.sh). Die Abschnitte unten beschreiben den Stand der Aufträge 2 und 3.
+
+**Seit Auftrag 324-3** (Teil D unten): Releases gehen automatisch nur nach staging, nach prod nur per Promotion mit Gates und Freigabe. Die Änderungserkennung vergleicht mit der Version, die in der Zielumgebung läuft. Den Job `changes` aus Teil B gibt es nicht mehr, er steckt jetzt in `deploy.yml`.
 
 Web-Konsole und Frontend: siehe [webkonsole.md](webkonsole.md) (Auftrag 1).
 
@@ -462,3 +464,207 @@ flowchart LR
   (`/version`, `version.json`, oder ein gespeicherter Deploy-Stand pro Umgebung), und
   das Diff läuft von *dort* zum neuen Tag. Unsere Lösung hat die Grundlage dafür schon:
   `/version` liefert den Stand des Backends, `state/backend-version` liegt in S3.
+
+---
+
+## Teil D – Promotion nach prod und Hotfix (Auftrag 324-3)
+
+Gates und Freigaberegeln stehen im Testkonzept ([TESTKONZEPT.md](TESTKONZEPT.md), Kapitel 12).
+Hier steht, wie die Pipeline sie umsetzt.
+
+### Ablauf
+
+```mermaid
+flowchart LR
+    T[Tag vX.Y.Z] --> R[release.yml<br/>Jar + Zip,<br/>einmal gebaut]
+    R -->|automatisch| DS[deploy.yml<br/>staging]
+    DS --> C3{③ Smoke-Tests +<br/>Umgebungsprüfungen}
+    C3 -->|rot| X[kein prod möglich]
+    C3 -->|grün: Status<br/>tictactest/staging| A{④ Abnahme<br/>acceptance.yml}
+    A -->|abgelehnt| X
+    A -->|angenommen: Status<br/>tictactest/abnahme| P[promote.yml]
+    P --> G[Job gate:<br/>③ + ④ prüfen]
+    G -->|ok| F{⑤ Freigabe<br/>Required reviewer}
+    F --> DP[deploy.yml prod<br/>gleiche Artefakte]
+    DP --> C6{⑥ Smoke-Tests +<br/>Umgebungsprüfungen prod}
+    C6 -->|rot| RB[Rollback:<br/>Deploy prod, alter Tag]
+```
+
+| Workflow | Auslöser | macht |
+|---|---|---|
+| [`release.yml`](../.github/workflows/release.yml) | Tag `v*` (auch auf `hotfix/*`) | baut einmal, veröffentlicht den Release, ruft `deploy.yml` für **staging** auf |
+| [`deploy.yml`](../.github/workflows/deploy.yml) | von `release.yml` / `promote.yml`, oder *Run workflow* mit Umgebung, Tag und Teilen (`auto`, `both`, `backend`, `frontend`) | Job `gate` (ohne Environment, vor der Freigabe), dann Job `deploy` mit `environment:` der Zielumgebung: Änderungserkennung, Deployment, Smoke-Tests, Umgebungsprüfungen, Report, Commit-Status |
+| [`acceptance.yml`](../.github/workflows/acceptance.yml) | *Run workflow* nach der Abnahme | Ergebnis (angenommen/abgelehnt) mit Link zum Testprotokoll als Commit-Status und in den Release Notes |
+| [`promote.yml`](../.github/workflows/promote.yml) | *Run workflow* mit dem abgenommenen Tag | `deploy.yml` mit `environment: prod`, `parts: auto` |
+
+Ein Push auf `main` deployt weiterhin nichts: Keiner dieser Workflows hat einen
+`push`-Auslöser für Branches.
+
+### Schutz von prod (Teil 1)
+
+[`infra/github-protection.sh`](../infra/github-protection.sh) setzt die Regeln als Code:
+
+- **Required reviewers** auf `prod`: Der Job `deploy` wartet, bis die Reviewerin oder der
+  Reviewer freigibt. Self-Review bleibt erlaubt (Einzelarbeit).
+- **Deployment branches and tags** für `prod`: nur `main` und Tags `v*`. Hotfix-Tags heissen
+  ebenfalls `vX.Y.Z` und sind damit erlaubt. Der Hotfix-**Branch** ist es nicht: Nach prod
+  geht ein Hotfix nur über seinen Tag oder über *Promote* aus `main`. Ein auf einem
+  Feature-Branch veränderter Workflow kommt so nie an prod.
+- **Ruleset `hotfix`**: `hotfix/**` nur per PR mit grüner CI. **Ruleset `release tags`**:
+  `v*` weder verschieben noch löschen.
+- Alle Werte kommen aus den Environments (`vars.*`) und den Repository-Secrets, nichts ist
+  fest im Workflow. `update-github-env.sh` legt ein Environment nur noch an, wenn es fehlt.
+  Ein `PUT` ohne Inhalt würde sonst die Schutzregeln von prod zurücksetzen.
+
+### Smoke-Tests und Umgebungsprüfungen (Teil 2)
+
+Nach **jedem** Deployment, auf staging und prod, im selben Job (ein zweiter Job mit
+`environment: prod` bräuchte eine zweite Freigabe). Die URLs kommen aus dem Environment. Die
+Prüfungen lesen nur, der Workflow wird bei einem Fehler rot.
+
+| [`smoke-test.sh`](../deploy/checks/smoke-test.sh) | [`environment-checks.sh`](../deploy/checks/environment-checks.sh) |
+|---|---|
+| Frontend erreichbar (`index.html` mit Versionsanzeige) | Instanz trägt den Tag `Environment = <umgebung>` (falsche Variablen fallen auf) |
+| `config.js` zeigt auf die Web-Konsole **dieser** Umgebung | Buckets heissen `tictactest-<umgebung>-…` |
+| `version.json` = erwartete Frontend-Version | Umgebung im Frontend erkennbar: staging `"staging"`, prod `null` |
+| Web-Konsole erreichbar | Security Group: nur Port 80 eingehend; Port 22 von aussen zu |
+| `/version` = erwartete Backend-Version | nginx verrät keine Version (`Server`-Header) |
+| **Headless Chrome** rendert die Seite: angezeigt werden genau die erwarteten Versionen von Frontend und Backend | nur prod: Termination Protection aktiv, Frontend-Bucket versioniert |
+
+„Erwartet“ ist pro Teil die neue Version, wenn der Teil deployt wurde, sonst die Version,
+die vorher lief. Beide Skripte schreiben einen Markdown- und einen JUnit-Report
+([`deploy/checks/lib.sh`](../deploy/checks/lib.sh)). Der Ordner wird als Artefakt
+`checks-<umgebung>-<tag>-run<n>` abgelegt und erscheint in der Zusammenfassung des Laufs.
+Danach schreibt der Job das Ergebnis als Commit-Status `tictactest/<umgebung>` auf den
+Release-Commit, auch wenn schon das Deployment scheiterte.
+
+Lokal geprüft (09.12.2026) gegen einen Stub-Server mit Chrome: alle 6 Smoke-Tests grün; mit
+falsch erwarteter Frontend-Version 2 rot (Exit 1), Report korrekt. Die Umgebungsprüfungen
+brauchen AWS und laufen erst in der Pipeline.
+
+Die Umgebungsprüfungen sind die Prüfungen der Umgebungsmatrix aus Auftrag 324-2. Auftrag
+450-2 kann weitere ergänzen: ein `check` pro Anforderung in `environment-checks.sh`.
+
+### Promotion (Teil 3)
+
+- **Dieselben Artefakte:** `deploy.yml` lädt Jar und Zip des Tags vom GitHub Release und
+  schreibt ihre SHA-256-Prüfsummen in die Zusammenfassung. Gleiche Prüfsumme auf staging und
+  prod heisst gleiche Datei. Gebaut wird nur in `release.yml`.
+- **Änderungserkennung pro Umgebung:** Der Schritt *Changes against the running version*
+  fragt `/version` und `version.json` **der Zielumgebung** ab und vergleicht Backend und
+  Frontend getrennt per `git diff v<läuft> <tag>` (Pfadregeln wie in Teil B). Ist die
+  laufende Version unbekannt, wird der Teil deployt. Das löst Szenario B: prod auf `v1.2.0`,
+  `v1.3.0` abgelehnt, `v1.4.0` freigegeben → das Diff `v1.2.0..v1.4.0` enthält das
+  Backend aus `v1.3.0`. Es funktioniert auch rückwärts (Rollback). Lokal mit den echten Tags
+  geprüft: `v1.3.0` gegen 1.2.0 → nur Frontend, `v1.5.0` gegen 1.4.0/1.3.0 → nur Backend,
+  `v1.6.0` gegen 1.6.0 → nichts, `v1.3.0` gegen 1.6.0 (Rollback) → beides. Der frühere Job
+  `changes` in `release.yml` (Vergleich mit dem vorherigen Tag) ist entfernt.
+- **Gates vor der Freigabe:** Job `gate` liest die Commit-Status. Fehlt einer oder ist er
+  nicht `success`, ist der Lauf rot, bevor die Freigabe angefragt wird. Die Zusammenfassung
+  zeigt die Gate-Tabelle, den **Link zum Testprotokoll** und den Release, dort steht das
+  Protokoll zusätzlich in den Release Notes.
+- **Keine parallelen Deployments in dieselbe Umgebung:** `concurrency: deploy-<umgebung>`,
+  `cancel-in-progress: false`. Ein zweiter Lauf wartet. staging und prod laufen parallel.
+- **Manuelles Deployment** (Rollback, Nachdeployen): *Actions → Deploy → Run workflow* mit
+  Umgebung und Tag. Für prod gelten Gate und Freigabe genauso. Ein abgelehnter Release
+  scheitert im Job `gate`, auch von Hand.
+
+**Abgelaufene Learner-Lab-Credentials.** Eine Session gilt rund 4 Stunden, die Freigabe für
+prod kann Tage später kommen. Umgang damit:
+
+1. Der Job `gate` prüft die Credentials **vor** der Freigabe (`aws sts get-caller-identity`).
+   Sind sie abgelaufen, wird niemand umsonst um Freigabe gebeten.
+2. Der Job `deploy` prüft sie **nach** der Freigabe noch einmal und bricht mit klarer
+   Meldung ab, bevor er etwas verändert.
+3. Dann: Learner Lab starten, *AWS Details → AWS CLI*, die drei Repository-Secrets erneuern
+   (`gh secret set AWS_SESSION_TOKEN` usw.), danach im Lauf **Re-run failed jobs**. Die
+   Freigabe wird erneut verlangt, deployt wird dasselbe Artefakt vom Release. Nichts muss
+   neu gebaut werden.
+4. Darum: Credentials **direkt vor** der Freigabe erneuern, nicht beim Release.
+
+Dauerhaft lösen würde das OIDC (GitHub Actions nimmt eine IAM-Rolle an, ohne gespeicherte
+Schlüssel). Im Learner Lab dürfen wir keine IAM-Rollen und keinen OIDC-Provider anlegen.
+
+### Hotfix: Vermutungen aus Auftrag 324-1 geprüft (Teil 4)
+
+| Vermutung | Ergebnis | Anpassung |
+|---|---|---|
+| `release.yml` erzeugt auch für einen Tag ausserhalb von `main` einen Release | **stimmt**: Auslöser ist `push: tags: ['v*']`, ohne Bedingung auf den Branch | keine, gewollt. Der Hotfix landet automatisch auf staging |
+| Änderungserkennung vergleicht mit `git describe "$TAG^"` | für `v1.6.1` → `v1.6.0`: richtig für prod, aber **falsch für staging**, wo `v1.7.0` läuft. Nur der Fix wäre deployt worden, staging hätte eine Mischung aus `v1.7.0` und `v1.6.1` gehabt | Vergleich mit der laufenden Version der Zielumgebung (siehe oben) |
+| „Latest“ wird der Hotfix | **stimmt**: `gh release create` markiert ohne Angabe den neuesten Release als Latest | `--latest=false`, wenn es schon einen höheren Tag gibt. Fürs Deployment egal: Kein Workflow und keine Instanz verwendet „Latest“, eine ersetzte Instanz holt ihre Version aus `state/backend-version` im eigenen Bucket |
+| Release Notes zählen Commits von `main` auf | möglich, `--generate-notes` wählt den Vorgänger selbst | `--notes-start-tag` = vorheriger Tag in der eigenen Geschichte (`v1.6.0` für `v1.6.1`) |
+| `CHANGELOG.md` auf `main` kennt den Hotfix nicht | **stimmt**, der Changelog wird von Hand gepflegt | Abschnitt `[1.6.1]` kommt im Hotfix-PR und mit dem Cherry-Pick nach `main` (Anleitung, Schritt 9) |
+| Hotfix-Branch ohne Regeln | **stimmt**, die Regeln galten nur für `main` | Ruleset `hotfix` |
+
+### Notfall-Anleitung: Hotfix nach prod
+
+Beispiel: prod läuft `v1.6.0`, staging hat `v1.7.0` in Abnahme, `main` hat weitere Commits.
+
+1. **Rollback oder Hotfix?** Gab es vorher eine abgenommene Version ohne den Fehler und
+   ändert sie keine Daten (Szenario D)? Dann **Rollback**: *Actions → Deploy → Run workflow*,
+   `prod`, alter Tag, freigeben. Fertig, der Fix kommt normal über `main`. Sonst weiter.
+2. **Was läuft auf prod?**
+   ```bash
+   curl "$(gh variable get WEB_CONSOLE_URL --env prod)version"                 # Backend
+   curl "$(gh variable get FRONTEND_URL --env prod)version.json"               # Frontend
+   ```
+   Der Hotfix geht vom **höheren** der beiden Tags aus (hier `v1.6.0`).
+3. **Hotfix-Branch vom Tag** (einmal pro Minor-Version, existiert er schon, weiterverwenden):
+   ```bash
+   git fetch --tags
+   git switch -c hotfix/v1.6.x v1.6.0
+   git push -u origin hotfix/v1.6.x
+   ```
+4. **Regressionstest zuerst:** Branch `fix/<kurz>` von `hotfix/v1.6.x`, Test schreiben, der
+   den Fehler zeigt, committen und pushen. Die CI muss **rot** sein, das belegt den Test.
+5. **Fix** committen, dazu in `CHANGELOG.md` ein Abschnitt `## [1.6.1] – <datum>` mit
+   *Behoben*. CI grün. PR **auf `hotfix/v1.6.x`** (nicht auf `main`!), mergen.
+6. **Tag auf dem Hotfix-Branch:**
+   ```bash
+   git switch hotfix/v1.6.x && git pull
+   git tag v1.6.1 && git push origin v1.6.1
+   ```
+   `release.yml` baut, veröffentlicht `v1.6.1` (nicht „Latest“) und deployt nach **staging**.
+   Die Abnahme von `v1.7.0` ist damit unterbrochen. Smoke-Tests und Umgebungsprüfungen müssen
+   grün sein.
+7. **Abnahme des Fixes** auf staging nach Testprotokoll, dann *Actions → Acceptance on
+   staging → Run workflow*: `v1.6.1`, `angenommen`, Link zum Protokoll.
+8. **Promotion:** AWS-Secrets erneuern, falls nötig, dann *Actions → Promote to prod → Run
+   workflow* mit `v1.6.1`, Gate-Übersicht und Protokoll ansehen, **freigeben**. Danach
+   müssen Smoke-Tests und Umgebungsprüfungen gegen prod grün sein: prod meldet `1.6.1`, sonst
+   nichts Neues aus `main` oder `v1.7.0`.
+9. **Fix zurück nach `main`:**
+   ```bash
+   git switch -c fix/backport-v1.6.1 origin/main
+   git cherry-pick -x <test-commit> <fix-commit>     # -x: Herkunft steht im Commit
+   ```
+   CHANGELOG: Abschnitt `[1.6.1]` übernehmen. PR auf `main`, mergen.
+10. **staging zurück auf den neuen Stand:** Der nächste Release von `main` enthält den Fix
+    (`v1.7.1`, oder `v1.8.0`) und geht automatisch nach staging, die Abnahme beginnt dort neu.
+    `v1.7.0` **ohne** Fix wird nicht mehr nach prod befördert: als *abgelehnt* festhalten
+    (`acceptance.yml`, Begründung im Protokoll), sonst wäre es ein Rückschritt gegenüber `v1.6.1`.
+    Liegen auf `main` schon unfertige Commits, gilt der Weg über `hotfix/v1.7.x` aus
+    [environments.md](environments.md#szenario-c--hotfix).
+11. **Kontrolle:** `git log origin/main --grep "cherry picked from"` zeigt den Fix auf `main`,
+    der Regressionstest läuft in der CI von `main`.
+
+### Bestehende Releases
+
+Releases von vor diesem Auftrag haben keine Commit-Status. `v1.6.0` lief geprüft auf
+staging und prod (Versionsprüfung, Auftrag 324-2). Damit er als Ziel eines Rollbacks gilt,
+wurden ihm einmalig die Status `tictactest/staging` und `tictactest/abnahme` mit dem Vermerk
+„nachgetragen“ gegeben. `v1.4.0` (unvollständiger Release) bekam `tictactest/abnahme = failure`.
+
+### Nachweis (Teil 5)
+
+> *Offen: Die Fälle werden mit gültigen Learner-Lab-Credentials durchgespielt und hier mit
+> Links zu den Läufen eingetragen. Abnahmen und Testprotokolle zu den Fällen 1 und 2:
+> Auftrag 450-2.*
+
+| Fall | vorher staging / prod | Ablauf | nachher staging / prod | Läufe |
+|---|---|---|---|---|
+| 1. Normale Promotion | | | | |
+| 2. Abgelehnter Release und Überspringen | | | | |
+| 3. Fehlgeschlagenes Gate | | | | |
+| 4. Hotfix | | | | |
+| 5. Rollback auf prod | | | | |

@@ -18,8 +18,10 @@ cd "$(dirname "$0")/envs/$env"
 # the state must belong to the environment it is written to
 [[ "$(tofu output -raw environment)" == "$env" ]] || { echo "state is not $env" >&2; exit 1; }
 
-# there is no gh command for environments, the REST API creates it (idempotent)
-gh api --method PUT "repos/{owner}/{repo}/environments/$env" --silent
+# there is no gh command for environments, the REST API creates it. Only if it is missing:
+# a PUT without body would reset the protection rules of prod (infra/github-protection.sh).
+gh api "repos/{owner}/{repo}/environments/$env" --silent 2>/dev/null \
+  || gh api --method PUT "repos/{owner}/{repo}/environments/$env" --silent
 
 # same names in every environment: the deploy job is the same, only `environment:` differs
 for name in instance_id artifact_bucket frontend_bucket web_console_url frontend_url; do

@@ -8,6 +8,14 @@ Die Releases mit ihren Artefakten: <https://github.com/TheGloo/450-tictactest-mv
 ## [Unreleased]
 
 ### Hinzugefügt
+- Promotion nach prod (Auftrag 324-3): `promote.yml` mit Gates (bestanden auf staging,
+  abgenommen) und Freigabe im Environment `prod`; `acceptance.yml` hält die Abnahme fest.
+- Nach jedem Deployment Smoke-Tests (auch im Headless-Browser) und Umgebungsprüfungen
+  (`deploy/checks/`), Report als Artefakt, Ergebnis als Commit-Status.
+- Änderungserkennung vergleicht mit der Version, die in der Zielumgebung läuft.
+- Hotfix-Releases: nicht „Latest“, Release Notes ab dem eigenen Vorgänger;
+  `infra/github-protection.sh` (prod, Rulesets `hotfix` und `release tags`).
+- Testkonzept Kapitel 12: Quality Gates mit Umsetzung in der Pipeline.
 - Zwei Umgebungen in AWS: **staging** (bisherige Umgebung, bekommt jeden Release) und
   **prod** (neu). OpenTofu als Modul `infra/modules/tictactest`, pro Umgebung
   `infra/envs/<umgebung>` mit eigenem State. prod gegen Löschen geschützt, Frontend-Dateien
