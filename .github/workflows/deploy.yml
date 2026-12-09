@@ -1,12 +1,12 @@
 name: Deploy
 
 # Deploys the artifacts of a published release to one environment, nothing is built here.
-#  - called by release.yml for staging with only the parts that changed since the
-#    previous release
-#  - started by hand (Actions -> Deploy -> Run workflow) for a rollback or after
-#    `tofu destroy` / `tofu apply`: any published version, backend and frontend
-# Where to deploy comes only from the GitHub Environment (vars.*), the job is the same
-# for staging and prod.
+#  - release.yml calls it for staging (every release)
+#  - promote.yml calls it for prod (promotion of an accepted release)
+#  - by hand (Actions -> Deploy -> Run workflow): any published release to staging or prod,
+#    e.g. a rollback. prod gets the same gates and the same approval as a promotion.
+# Where to deploy comes only from the GitHub Environment (vars.*), the jobs are the same
+# for staging and prod. Gates and who approves: docs/TESTKONZEPT.md, chapter 12.
 on:
   workflow_call:
     inputs:
@@ -16,12 +16,9 @@ on:
       tag:
         type: string
         required: true
-      backend:
-        type: boolean
-        required: true
-      frontend:
-        type: boolean
-        required: true
+      parts:
+        type: string
+        default: auto
   workflow_dispatch:
     inputs:
       environment:
@@ -30,30 +27,93 @@ on:
         options: [staging, prod]
         default: staging
       tag:
-        description: Release tag, e.g. v1.2.0
+        description: Release tag, e.g. v1.7.0
         type: string
         required: true
-      backend:
-        description: Deploy backend (jar)
-        type: boolean
-        default: true
-      frontend:
-        description: Deploy frontend
-        type: boolean
-        default: true
+      parts:
+        description: "auto = only what differs from the version running there"
+        type: choice
+        options: [auto, both, backend, frontend]
+        default: auto
 
 permissions:
   contents: read
+  statuses: write # result per environment as commit status on the release
+
+env:
+  TAG: ${{ inputs.tag }}
+  TARGET: ${{ inputs.environment }}
+  GH_TOKEN: ${{ github.token }}
 
 jobs:
+  # Runs before the approval: a release that did not pass its gates is never offered to
+  # the reviewer of prod. No `environment:` here, so no approval is needed for this job.
+  gate:
+    name: Gates for ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_REGION: us-east-1
+    steps:
+      - name: Release published with both artifacts
+        id: release
+        run: |
+          assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets \
+            -q 'select(.isDraft | not) | .assets[].name') \
+            || { echo "::error::$TAG is not a published release"; exit 1; }
+          for asset in "tictactoe-${TAG#v}.jar" "tictactest-frontend-${TAG#v}.zip"; do
+            grep -qxF "$asset" <<< "$assets" || { echo "::error::$TAG has no $asset"; exit 1; }
+          done
+          echo "sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha)" >> "$GITHUB_OUTPUT"
+
+      # Gates ③ and ④ of the test concept, as commit statuses on the release commit:
+      #   tictactest/staging  set by this workflow after smoke tests + environment checks
+      #   tictactest/abnahme  set by acceptance.yml (accepted or rejected, link to protocol)
+      - name: "prod: passed on staging and accepted"
+        if: inputs.environment == 'prod'
+        env:
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          statuses=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" \
+            -q '.statuses[] | [.context, .state, .target_url // ""] | @tsv')
+          state() { awk -F'\t' -v c="$1" '$1 == c { print $2 }' <<< "$statuses"; }
+          protocol=$(awk -F'\t' '$1 == "tictactest/abnahme" { print $3 }' <<< "$statuses")
+          staging=$(state tictactest/staging) acceptance=$(state tictactest/abnahme)
+          {
+            echo "### Gates staging → prod für $TAG"
+            echo
+            echo "| Gate | Status |"
+            echo "|---|---|"
+            echo "| ③ Smoke-Tests und Umgebungsprüfungen auf staging | ${staging:-fehlt} |"
+            echo "| ④ Abnahme auf staging | ${acceptance:-fehlt} |"
+            echo
+            echo "Testprotokoll der Abnahme: ${protocol:-keins}"
+            echo "Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $staging == success ]] || { echo "::error::$TAG has not passed the checks on staging"; exit 1; }
+          [[ $acceptance == success ]] || { echo "::error::$TAG was not accepted on staging (${acceptance:-no acceptance}), prod is not possible"; exit 1; }
+
+      # Learner Lab credentials expire after the session: fail before anyone approves
+      - name: AWS credentials valid
+        run: |
+          aws sts get-caller-identity > /dev/null || {
+            echo "::error::AWS credentials invalid or expired. Update the repository secrets AWS_* and re-run."
+            exit 1
+          }
+
   deploy:
     name: Deploy ${{ inputs.tag }} to ${{ inputs.environment }}
+    needs: gate
     runs-on: ubuntu-latest
-    # the job sees vars.* of this environment only and appears under Deployments with a link
+    # vars.* of this environment only; prod waits here for the approval (required reviewers)
     environment:
       name: ${{ inputs.environment }}
       url: ${{ vars.FRONTEND_URL }}
-    # one deployment per environment at a time; a second one waits instead of cancelling
+    # one deployment per environment at a time, a second one waits; other environments in parallel
     concurrency:
       group: deploy-${{ inputs.environment }}
       cancel-in-progress: false
@@ -68,50 +128,131 @@ jobs:
       FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
       WEB_CONSOLE_URL: ${{ vars.WEB_CONSOLE_URL }}
       FRONTEND_URL: ${{ vars.FRONTEND_URL }}
-      TAG: ${{ inputs.tag }}
+      ENVIRONMENT: ${{ inputs.environment }}
+      SHA: ${{ needs.gate.outputs.sha }}
+      REPORTS: reports
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # all tags: the change detection compares two releases
 
       - name: Check environment variables
         run: |
           if [[ -z "$INSTANCE_ID" || -z "$FRONTEND_BUCKET" ]]; then
-            echo "::error::GitHub Environment '${{ inputs.environment }}' has no target. Run infra/update-github-env.sh ${{ inputs.environment }} after tofu apply."
+            echo "::error::GitHub Environment '$TARGET' has no target. Run infra/update-github-env.sh $TARGET after tofu apply."
             exit 1
           fi
-          echo "Ziel ${{ inputs.environment }}: $INSTANCE_ID, $FRONTEND_URL"
+          echo "Ziel $TARGET: $INSTANCE_ID, $FRONTEND_URL"
 
-      # Learner Lab credentials expire after the session: fail early and clearly
+      # again: the approval for prod can come hours after the gate job
       - name: Check AWS credentials
         run: |
           if ! aws sts get-caller-identity > /dev/null; then
-            echo "::error::AWS credentials invalid or expired. Update the secrets AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN and run this workflow again (Actions -> Deploy -> Run workflow, tag $TAG)."
+            echo "::error::AWS credentials expired while waiting. Update the secrets AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, then 'Re-run failed jobs' (the approval is asked again)."
             exit 1
           fi
 
-      - name: Download release assets
+      # Compare with what runs in THIS environment, not with the previous tag: staging gets
+      # every release, prod skips rejected ones (Auftrag 324-1, Szenario B). Backend and
+      # frontend can run different versions, each part is compared on its own.
+      - name: Changes against the running version
+        id: changes
         env:
-          GH_TOKEN: ${{ github.token }}
+          PARTS: ${{ inputs.parts }}
         run: |
-          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          version=${TAG#v}
+          running_backend=$(curl -fsS --max-time 10 "${WEB_CONSOLE_URL}version" || true)
+          running_frontend=$(curl -fsS --max-time 10 "${FRONTEND_URL}version.json" \
+            | sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' || true)
+
+          # backend = everything that ends up in the jar
+          is_backend() { grep -qE '^(src/main/|gradle/|build\.gradle$|settings\.gradle$|gradle\.properties$)'; }
+          # frontend = frontend/ without the local config.js
+          is_frontend() { grep '^frontend/' | grep -qv '^frontend/config\.js$'; }
+          # changed <running version> <filter>: must this part be deployed?
+          changed() {
+            if [[ $1 == "$version" ]]; then echo false
+            elif [[ -z $1 ]] || ! git rev-parse -q --verify "refs/tags/v$1" > /dev/null; then echo true # unknown: deploy
+            elif git diff --name-only "v$1" "$TAG" | $2; then echo true
+            else echo false
+            fi
+          }
+          case $PARTS in
+            auto)     backend=$(changed "$running_backend" is_backend)
+                      frontend=$(changed "$running_frontend" is_frontend) ;;
+            both)     backend=true frontend=true ;;
+            backend)  backend=true frontend=false ;;
+            frontend) backend=false frontend=true ;;
+            *)        echo "::error::parts must be auto, both, backend or frontend"; exit 1 ;;
+          esac
+          # what the smoke tests expect afterwards: the new version or the one that stays
+          expect_backend=$([[ $backend == true ]] && echo "$version" || echo "$running_backend")
+          expect_frontend=$([[ $frontend == true ]] && echo "$version" || echo "$running_frontend")
+          {
+            echo "version=$version"
+            echo "backend=$backend"
+            echo "frontend=$frontend"
+            echo "expect_backend=$expect_backend"
+            echo "expect_frontend=$expect_frontend"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### $TAG → $TARGET ($PARTS)"
+            echo
+            echo "| Teil | lief auf $TARGET | deployen? | danach erwartet |"
+            echo "|---|---|---|---|"
+            echo "| Backend | ${running_backend:-unbekannt} | $backend | $expect_backend |"
+            echo "| Frontend | ${running_frontend:-unbekannt} | $frontend | $expect_frontend |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Download release assets
+        if: steps.changes.outputs.backend == 'true' || steps.changes.outputs.frontend == 'true'
+        run: |
           gh release download "$TAG" --dir dist
+          # the same files as on every other environment: the checksums prove it
+          (cd dist && sha256sum -- *.jar *.zip) | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Backend
-        if: inputs.backend
+        if: steps.changes.outputs.backend == 'true'
+        env:
+          VERSION: ${{ steps.changes.outputs.version }}
         run: deploy/backend.sh "$VERSION" "dist/tictactoe-$VERSION.jar"
 
       - name: Frontend
-        if: inputs.frontend
+        if: steps.changes.outputs.frontend == 'true'
+        env:
+          VERSION: ${{ steps.changes.outputs.version }}
         run: deploy/frontend.sh "$VERSION" "dist/tictactest-frontend-$VERSION.zip"
 
-      - name: Summary
-        if: always()
+      - name: Smoke tests
+        id: smoke
+        env:
+          EXPECT_BACKEND: ${{ steps.changes.outputs.expect_backend }}
+          EXPECT_FRONTEND: ${{ steps.changes.outputs.expect_frontend }}
+        run: deploy/checks/smoke-test.sh "$EXPECT_BACKEND" "$EXPECT_FRONTEND" "$REPORTS"
+
+      # after the smoke tests, also when they failed: the report shows the whole picture
+      - name: Environment checks
+        id: environment
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        run: deploy/checks/environment-checks.sh "$TARGET" "$REPORTS"
+
+      - name: Upload test report
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks-${{ inputs.environment }}-${{ inputs.tag }}-run${{ github.run_attempt }}
+          path: reports/
+
+      # Result on the release commit, also when the deployment itself failed: the gate
+      # for prod reads tictactest/staging
+      - name: Record result on the release
+        if: ${{ !cancelled() }}
+        env:
+          PASSED: ${{ steps.smoke.outcome == 'success' && steps.environment.outcome == 'success' }}
         run: |
-          {
-            echo "| Teil | $TAG → ${{ inputs.environment }} |"
-            echo "|---|---|"
-            echo "| Backend | ${{ inputs.backend && 'deployt' || 'unverändert' }} |"
-            echo "| Frontend | ${{ inputs.frontend && 'deployt' || 'unverändert' }} |"
-            echo
-            echo "Läuft: Backend $(curl -fsS --max-time 5 "${WEB_CONSOLE_URL}version" || echo '?') · Spielen: $FRONTEND_URL"
-          } >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent \
+            -f context="tictactest/$TARGET" \
+            -f state="$([[ $PASSED == true ]] && echo success || echo failure)" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -f description="$TAG: smoke tests and environment checks $([[ $PASSED == true ]] && echo passed || echo FAILED)"

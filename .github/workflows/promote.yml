@@ -1,0 +1,28 @@
+name: Promote to prod
+
+# Promotion staging -> prod (Auftrag 324-3): the jar and frontend archive of exactly this
+# release, nothing is built. deploy.yml checks the gates first (passed on staging,
+# accepted), then the job waits for the approval of the environment prod, deploys only
+# what differs from the version running on prod and runs the smoke tests and
+# environment checks against prod.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release accepted on staging, e.g. v1.7.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  prod:
+    name: Promote ${{ inputs.tag }}
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: prod
+      tag: ${{ inputs.tag }}
+      parts: auto
+    secrets: inherit

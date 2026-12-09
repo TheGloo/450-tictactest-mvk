@@ -116,7 +116,7 @@ konzeptionell.
 | Darf jederzeit abgebaut werden? | ja | ja, wird z. B. für den Isolationstest abgebaut **[U]** | nein: `prevent_destroy` und Termination Protection **[U]** |
 | Woran erkennt man die Umgebung? | `localhost`, kein S3 | Hinweis **STAGING** im Frontend (aus `config.js`), Namen und Tags `Environment = staging` **[U]** | kein Hinweis im Frontend, Namen `tictactest-prod-…`, Tag `Environment = prod` **[U]** |
 | *eigene:* Wie wird die Infrastruktur verwaltet? | Docker Compose | OpenTofu, State `tictactest/staging/…` **[U]** | OpenTofu, **eigener** State `tictactest/prod/…` **[U]** |
-| *eigene:* Konfiguration der Pipeline | – | GitHub Environment `staging` (Variables) **[U]** | GitHub Environment `prod`, ab 324-3 mit Schutzregeln **[U/324-3]** |
+| *eigene:* Konfiguration der Pipeline | – | GitHub Environment `staging` (Variables) **[U]** | GitHub Environment `prod` mit Required reviewers und nur `main`/`v*` **[U]** |
 | *eigene:* Kosten / Laufzeit | keine | nur laufen lassen, wenn daran gearbeitet wird **[U]** | läuft immer (im Learner Lab: nur während der Session) **[K]** |
 | *eigene:* Überwachung | – | Prüfung nach dem Deployment | Prüfung nach dem Deployment **[U]**, dazu Uptime-Check und Alarm (CloudWatch) **[K]** |
 
@@ -267,7 +267,7 @@ seit `v1.3.0` unverändert (der Normalfall bei kurzer Abnahme), reicht der Cherr
    das wäre ein Rückschritt gegenüber `v1.2.1`. Stattdessen `v1.3.1` mit Fix (siehe Graph).
    Ein Test, der den Fehler reproduziert, kommt mit dem Fix und verhindert, dass er wiederkommt.
 6. **Vermutungen: Was im Release-Prozess setzt voraus, dass jeder Tag auf `main` liegt?**
-   (geprüft in Auftrag 324-3)
+   (geprüft in Auftrag 324-3, Ergebnis in [deployment.md](deployment.md), Teil D)
    - `release.yml` startet bei jedem Tag `v*`, auch auf einem Hotfix-Branch, und deployt
      automatisch nach staging. Das ist hier gewollt.
    - Änderungserkennung: `git describe … "$TAG^"` findet für `v1.2.1` den Tag `v1.2.0`,
@@ -344,8 +344,8 @@ flowchart LR
 ```
 
 Die Promotion-Bedingungen an den Punkten ①–⑥ (was geprüft wird, wer freigibt) legt das
-Testkonzept fest ([TESTKONZEPT.md](TESTKONZEPT.md), Auftrag 450-1). Umgesetzt in der Pipeline
-wird die Promotion in Auftrag 324-3.
+Testkonzept fest ([TESTKONZEPT.md](TESTKONZEPT.md), Kapitel 12). Umgesetzt in der Pipeline
+ist die Promotion seit Auftrag 324-3: [deployment.md](deployment.md), Teil D.
 
 ### 4.2 Branching und Tagging
 

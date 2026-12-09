@@ -7,6 +7,7 @@ on:
 permissions:
   contents: write
   packages: read
+  statuses: write # deploy.yml records the result on staging
 
 jobs:
   image:
@@ -28,6 +29,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # all tags: previous release and highest version, see below
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -49,12 +52,22 @@ jobs:
           # `jar` writes a plain zip and is part of the JDK in the image
           jar --create --no-manifest --file "build/tictactest-frontend-$VERSION.zip" -C build/frontend .
 
+      # A hotfix tag (v1.6.1 on hotfix/v1.6.x) is not on main and may be older than the
+      # newest release. Release notes start at the previous tag in its own history (v1.6.0,
+      # not v1.7.0), and it is only "Latest" if it is the highest version. Nothing deploys
+      # "Latest": deployments name their tag, a replaced instance restores the version
+      # stored per environment in S3.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # the workspace belongs to the runner's UID, not to root in the container
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          highest=$(git tag -l 'v[0-9]*' --sort=-v:refname | head -1)
+          options=(--latest=$([[ $highest == "$GITHUB_REF_NAME" ]] && echo true || echo false))
+          [[ -n $previous ]] && options+=(--notes-start-tag "$previous")
+          echo "previous release: ${previous:-none}, highest: $highest, ${options[*]}"
           # The GitHub API answers 5xx now and then: up to three attempts. A failed attempt
           # can leave a draft behind (create = draft, upload, publish): remove it first.
           for attempt in 1 2 3; do
@@ -65,57 +78,21 @@ jobs:
               build/libs/*.jar \
               "build/tictactest-frontend-$VERSION.zip" \
               --title "$GITHUB_REF_NAME" \
-              --generate-notes && break
+              --generate-notes "${options[@]}" && break
             [ "$attempt" = 3 ] && exit 1
             sleep 20
           done
 
-  # What changed since the previous release tag? Not the last commit: a release can
-  # contain many commits, and a commit on main without a tag is never deployed.
-  changes:
-    name: Changes since previous release
-    runs-on: ubuntu-latest
-    outputs:
-      backend: ${{ steps.diff.outputs.backend }}
-      frontend: ${{ steps.diff.outputs.frontend }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # all commits and tags, otherwise there is nothing to compare
-
-      - name: Compare with previous release tag
-        id: diff
-        run: |
-          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
-          if [[ -z "$previous" ]]; then
-            echo "first release: deploy everything"
-            backend=true frontend=true
-          else
-            files=$(git diff --name-only "$previous" "$GITHUB_REF_NAME")
-            echo "changed since $previous:"; echo "$files"
-            # backend = everything that ends up in the jar
-            backend=$(grep -qE '^(src/main/|gradle/|build\.gradle$|settings\.gradle$|gradle\.properties$)' <<< "$files" && echo true || echo false)
-            # frontend = frontend/ without the local config.js
-            frontend=$(grep '^frontend/' <<< "$files" | grep -qv '^frontend/config\.js$' && echo true || echo false)
-          fi
-          echo "backend=$backend" >> "$GITHUB_OUTPUT"
-          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
-          {
-            echo "| Vergleich | Backend | Frontend |"
-            echo "|---|---|---|"
-            echo "| ${previous:-erster Release} → $GITHUB_REF_NAME | $backend | $frontend |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
   # Every release goes to staging automatically, with the values of the GitHub
-  # Environment staging only. prod gets a release only by promotion (Auftrag 324-3).
+  # Environment staging only. deploy.yml compares with the version running on staging
+  # and deploys only the parts that differ. prod gets a release only by promotion
+  # (promote.yml), never from here.
   deploy:
     name: Deploy to staging
-    needs: [release, changes]
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+    needs: release
     uses: ./.github/workflows/deploy.yml
     with:
       environment: staging
       tag: ${{ github.ref_name }}
-      backend: ${{ needs.changes.outputs.backend == 'true' }}
-      frontend: ${{ needs.changes.outputs.frontend == 'true' }}
+      parts: auto
     secrets: inherit

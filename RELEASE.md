@@ -52,8 +52,8 @@ flowchart LR
     C --> T[git tag vX.Y.Z<br/>git push origin vX.Y.Z]
     T --> R[release.yml:<br/>Build, Tests,<br/>Jar + Frontend-Zip]
     R --> GR[GitHub Release]
-    R --> CH[changes:<br/>Diff zum vorherigen Tag]
-    CH --> D[deploy.yml:<br/>nur geänderte Teile]
+    R --> D[deploy.yml staging:<br/>nur Teile, die sich gegenüber<br/>staging geändert haben]
+    D --> A[Abnahme, Freigabe,<br/>promote.yml → prod]
 ```
 
 1. **Änderungen kommen per Pull Request auf `main`.** `main` ist geschützt: Der PR braucht
@@ -71,9 +71,10 @@ flowchart LR
 5. **`release.yml` läuft automatisch:** baut mit Tests und Coverage-Gate (`./gradlew build`),
    erstellt Jar und Frontend-Archiv, veröffentlicht den Release. Bei Serverfehlern von
    GitHub (5xx) wiederholt er das Anlegen bis zu dreimal und entfernt halbfertige Drafts.
-6. **Deployment:** Der Job `changes` vergleicht mit dem vorherigen Release-Tag, `deploy.yml`
-   deployt nur Backend und/oder Frontend, falls geändert, und prüft danach die laufende
-   Version. Details: [docs/deployment.md](docs/deployment.md).
+6. **Deployment nach staging:** `deploy.yml` vergleicht mit der Version, die auf staging
+   läuft, deployt nur Backend und/oder Frontend, falls geändert, und führt danach
+   Smoke-Tests und Umgebungsprüfungen aus. Nach prod kommt ein Release nur per Abnahme,
+   `promote.yml` und Freigabe. Details: [docs/deployment.md](docs/deployment.md), Teil D.
 7. **Kontrolle:** Release auf GitHub vorhanden mit beiden Assets, Workflow grün,
    `/version` und `version.json` melden die neue Version.
 
@@ -84,13 +85,16 @@ nur das Deployment ab, der Release selbst entsteht trotzdem).
 
 | Situation | Vorgehen |
 |---|---|
-| Fehler im laufenden Release | **Rollback:** *Actions → Deploy → Run workflow* mit dem letzten guten Tag. Danach Fehler beheben und als neuen PATCH-Release veröffentlichen. |
+| Fehler im laufenden Release | **Rollback:** *Actions → Deploy → Run workflow* mit Umgebung und dem letzten abgenommenen Tag (prod mit Freigabe). Danach Fehler beheben und als neuen PATCH-Release veröffentlichen. Geht kein Rollback: **Hotfix** vom Tag auf prod, Anleitung in [docs/deployment.md](docs/deployment.md), Teil D. |
 | Release-Build rot (Tests, Coverage) | Es entsteht kein Release. Fehler per PR beheben, **neue** Version taggen; den fehlerhaften Tag nicht wiederverwenden. |
 | Release unvollständig (Asset fehlt) | Das Deployment bricht ab, die laufende Version bleibt. Release auf GitHub löschen (Tag behalten) und den Release-Workflow neu starten, oder einen neuen PATCH-Release erstellen. Beispiel: `v1.4.0`, siehe Changelog. |
 | Deployment rot (Credentials abgelaufen, Instanz nicht erreichbar) | Der Release ist trotzdem gültig. Ursache beheben, dann *Run workflow* mit demselben Tag. |
 
 ## 5. Versionen und Umgebungen
 
-Heute gibt es eine Umgebung, jeder Release geht direkt dorthin. Wie Releases über
-`dev → staging → prod` befördert würden (gleiches Artefakt, Freigabe über GitHub
-Environments), steht in [docs/deployment.md](docs/deployment.md), Teil C.
+Jeder Release geht automatisch nach **staging**. Nach **prod** kommt er nur, wenn er dort
+Smoke-Tests, Umgebungsprüfungen und Abnahme bestanden hat und freigegeben wurde, mit
+denselben Artefakten. Ein **Hotfix** ist ein Tag `vX.Y.Z` auf `hotfix/vX.Y.x`, vom Tag aus
+erstellt, der auf prod läuft; sein Release wird nicht „Latest“, wenn es schon einen höheren
+gibt. Gates: [docs/TESTKONZEPT.md](docs/TESTKONZEPT.md), Kapitel 12. Ablauf und
+Notfall-Anleitung: [docs/deployment.md](docs/deployment.md), Teil D.
