@@ -17,6 +17,13 @@ java -jar build/libs/tictactoe.jar   # spielen (Mensch gegen GreedyPlayer)
 (Web-Konsole auf EC2, Frontend auf S3, jeder Release automatisch nach staging, siehe
 [docs/webkonsole.md](docs/webkonsole.md) und [docs/deployment.md](docs/deployment.md))
 
+> **Backend nur während einer Learner-Lab-Session:** Beide Umgebungen laufen im AWS
+> Academy Learner Lab. Das Frontend (S3) ist immer erreichbar, die Web-Konsole (EC2)
+> nur, solange eine Lab-Session läuft. Das Lab stoppt die Instanzen am Ende jeder
+> Session. Zeigt die Seite *„Backend offline“*: im Learner Lab **Start Lab** klicken,
+> etwa eine Minute warten, Seite neu laden. Ein neues Deployment ist nicht nötig, die
+> Instanzen starten mit derselben Adresse und Version.
+
 | Report | Pfad |
 |---|---|
 | Tests | `build/reports/tests/test/index.html` |

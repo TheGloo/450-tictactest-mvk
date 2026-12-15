@@ -69,6 +69,18 @@ footer {
   font-size: 0.85rem;
 }
 
+/* replaces the terminal when the web console does not answer (Learner Lab session off) */
+.offline {
+  min-height: 28rem;
+  padding: 1rem 1.25rem;
+  border-left: 0.4rem solid #ffcc00;
+  border-radius: 0.5rem;
+  background: var(--panel);
+}
+
+.offline h2 { margin-top: 0; font-size: 1.1rem; }
+.offline li { margin-bottom: 0.4rem; }
+
 .terminal iframe {
   width: 100%;
   height: 28rem;

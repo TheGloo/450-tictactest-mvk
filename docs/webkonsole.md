@@ -138,6 +138,14 @@ werden angezeigt. Ohne den CORS-Header auf `/version` würde die Entwickler-Kons
 Backend-Version bliebe *unbekannt*. Das iframe funktioniert auch ohne CORS, weil Einbetten nicht unter die
 Same-Origin-Policy fällt.
 
+**Web-Konsole nicht erreichbar:** Antwortet `/version` gar nicht (8 s Timeout), blendet
+das Frontend das Terminal aus und zeigt stattdessen einen Hinweis. Die Backend-Version
+steht dann auf *offline*. Im Learner Lab ist das der Normalfall ausserhalb einer
+Session: Die EC2-Instanz ist gestoppt und beantwortet keine Verbindung, S3 liefert das
+Frontend aber weiter aus. Der Hinweis erklärt, wie man das Lab startet. Antwortet der
+Server mit einem Fehler (z. B. 404, noch nichts deployt), bleibt das Terminal sichtbar
+und die Version steht auf *unbekannt*.
+
 Aufräumen: `docker compose -f webconsole/compose.yaml down`.
 
 ## Release

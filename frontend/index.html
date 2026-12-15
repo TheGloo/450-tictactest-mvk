@@ -36,6 +36,21 @@
 
     <section class="terminal">
       <iframe id="terminal" title="TicTacTest-Terminal"></iframe>
+      <!-- shown by app.js when the web console does not answer -->
+      <div id="backend-offline" class="offline" role="status" hidden>
+        <h2>Das Backend ist gerade nicht erreichbar</h2>
+        <p>Die Web-Konsole läuft auf einer EC2-Instanz im <strong>AWS Academy Learner
+          Lab</strong>. Das Learner Lab schaltet die Instanz am Ende jeder Lab-Session aus,
+          das Frontend auf S3 bleibt dagegen immer online.</p>
+        <p>So läuft das Spiel wieder:</p>
+        <ol>
+          <li>Im Learner Lab <strong>Start Lab</strong> klicken.</li>
+          <li>Warten, bis der Punkt neben „AWS“ grün ist, dann noch etwa eine Minute.</li>
+          <li>Diese Seite neu laden.</li>
+        </ol>
+        <p>Es braucht kein neues Deployment: Die Instanz startet mit derselben Adresse und
+          derselben Version.</p>
+      </div>
     </section>
   </main>
 
