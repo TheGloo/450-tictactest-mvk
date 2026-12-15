@@ -8,6 +8,9 @@ Die Releases mit ihren Artefakten: <https://github.com/TheGloo/450-tictactest-mv
 ## [Unreleased]
 
 ### Hinzugefügt
+- Frontend: Antwortet die Web-Konsole nicht (Learner-Lab-Session beendet, EC2 gestoppt),
+  steht statt des leeren Terminals ein Hinweis, wie man das Lab startet; Backend-Version
+  „offline“. Gleicher Hinweis im README.
 - Promotion nach prod (Auftrag 324-3): `promote.yml` mit Gates (bestanden auf staging,
   abgenommen) und Freigabe im Environment `prod`; `acceptance.yml` hält die Abnahme fest.
 - Nach jedem Deployment Smoke-Tests (auch im Headless-Browser) und Umgebungsprüfungen
